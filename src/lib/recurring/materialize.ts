@@ -33,6 +33,52 @@ export function recurringAnchorDay(recurring: Pick<RecurringTransaction, "start_
   return Number(recurring.start_date.slice(8, 10));
 }
 
+type Schedule = Pick<RecurringTransaction, "start_date" | "frequency">;
+const MAX_OCCURRENCE_SCAN = 1200;
+
+/** Datas de ocorrência do início até `until` (inclusive), da mais antiga para a mais nova. */
+export function recurringOccurrences(recurring: Schedule, until: string): string[] {
+  const anchor = recurringAnchorDay(recurring);
+  const out: string[] = [];
+  let cursor = recurring.start_date;
+  let i = 0;
+  while (cursor <= until && i < MAX_OCCURRENCE_SCAN) {
+    out.push(cursor);
+    cursor = advanceRecurringDate(cursor, recurring.frequency, anchor);
+    i++;
+  }
+  return out;
+}
+
+/** Primeira ocorrência estritamente depois de `date` (a próxima pendente). */
+export function firstOccurrenceAfter(recurring: Schedule, date: string): string {
+  const anchor = recurringAnchorDay(recurring);
+  let cursor = recurring.start_date;
+  let i = 0;
+  while (cursor <= date && i < MAX_OCCURRENCE_SCAN) {
+    cursor = advanceRecurringDate(cursor, recurring.frequency, anchor);
+    i++;
+  }
+  return cursor;
+}
+
+/** Primeira ocorrência dentro do mês [monthStart, monthEnd), ou null se não houver. */
+export function occurrenceInMonth(
+  recurring: Schedule,
+  monthStart: string,
+  monthEnd: string
+): string | null {
+  const anchor = recurringAnchorDay(recurring);
+  let cursor = recurring.start_date;
+  let i = 0;
+  while (cursor < monthEnd && i < MAX_OCCURRENCE_SCAN) {
+    if (cursor >= monthStart) return cursor;
+    cursor = advanceRecurringDate(cursor, recurring.frequency, anchor);
+    i++;
+  }
+  return null;
+}
+
 function monthBounds(date: string) {
   const [year, month] = date.split("-").map(Number);
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -98,34 +144,34 @@ export async function postRecurringOccurrence(
 }
 
 /**
- * Lança as ocorrências vencidas das recorrências ativas e avança a próxima data.
+ * Lança as ocorrências vencidas das recorrências ativas e recalcula a próxima data.
  * Recebe o cliente já criado: dentro de `after()` em layouts não é permitido ler cookies.
+ *
+ * Varre as últimas ocorrências vencidas (não só a próxima data), então preenche meses
+ * que ficaram furados — por exemplo quando "Marcar pago" avançou a data pulando um mês.
+ * postRecurringOccurrence é idempotente, então reprocessar meses já lançados não duplica.
  */
 export async function materializeDueRecurring(supabase: SupabaseServerClient, userId: string) {
   const today = todayInBrazil();
 
-  const { data: due } = await supabase
+  const { data: recurrences } = await supabase
     .from("recurring_transactions")
     .select("*")
     .eq("user_id", userId)
-    .eq("active", true)
-    .lte("next_date", today);
+    .eq("active", true);
 
-  for (const recurring of (due ?? []) as RecurringTransaction[]) {
-    let cursor = recurring.next_date;
-    let iterations = 0;
-
-    while (cursor <= today && iterations < MAX_CATCHUP_ITERATIONS) {
-      // Se falhar, para aqui: a próxima data fica na ocorrência pendente e tenta de novo depois.
-      if (!(await postRecurringOccurrence(supabase, recurring, cursor))) break;
-      cursor = advanceRecurringDate(cursor, recurring.frequency, recurringAnchorDay(recurring));
-      iterations++;
+  for (const recurring of (recurrences ?? []) as RecurringTransaction[]) {
+    const dueOccurrences = recurringOccurrences(recurring, today).slice(-MAX_CATCHUP_ITERATIONS);
+    for (const date of dueOccurrences) {
+      // Se falhar (ex.: erro de banco), para: tenta de novo no próximo carregamento.
+      if (!(await postRecurringOccurrence(supabase, recurring, date))) break;
     }
 
-    if (cursor !== recurring.next_date) {
+    const next = firstOccurrenceAfter(recurring, today);
+    if (next !== recurring.next_date) {
       await supabase
         .from("recurring_transactions")
-        .update({ next_date: cursor })
+        .update({ next_date: next })
         .eq("id", recurring.id);
     }
   }

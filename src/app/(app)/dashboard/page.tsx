@@ -9,6 +9,7 @@ import type { RecurringReminder } from "@/components/dashboard/recurring-reminde
 import type { RecentTransaction } from "@/components/dashboard/recent-transactions";
 import { currentCompetencia, monthShortLabel } from "@/lib/format";
 import { todayInBrazil } from "@/lib/dates";
+import { occurrenceInMonth } from "@/lib/recurring/materialize";
 import type { RecurringTransactionWithCategory, TransactionWithCategory } from "@/lib/types/database";
 
 const CATEGORY_FALLBACK_COLOR = "#6b6b8a";
@@ -110,17 +111,22 @@ export default async function DashboardPage({
         date: matched.date,
         status: "pago",
       });
-    } else if (r.next_date >= monthStart && r.next_date < monthEnd) {
-      recurringReminders.push({
-        id: r.id,
-        description: r.description,
-        categoryName: r.category?.name ?? null,
-        categoryColor: r.category?.color ?? null,
-        amount: r.amount,
-        type: r.type,
-        date: r.next_date,
-        status: "pendente",
-      });
+    } else {
+      // Mostra a ocorrência deste mês pelo calendário da recorrência, não pela "próxima
+      // data" — assim a recorrência aparece todo mês mesmo que a próxima data tenha pulado.
+      const due = occurrenceInMonth(r, monthStart, monthEnd);
+      if (due) {
+        recurringReminders.push({
+          id: r.id,
+          description: r.description,
+          categoryName: r.category?.name ?? null,
+          categoryColor: r.category?.color ?? null,
+          amount: r.amount,
+          type: r.type,
+          date: due,
+          status: "pendente",
+        });
+      }
     }
   }
   recurringReminders.sort((a, b) => a.date.localeCompare(b.date));

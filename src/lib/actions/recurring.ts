@@ -5,12 +5,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import type { RecurringTransaction } from "@/lib/types/database";
-import { todayInBrazil } from "@/lib/dates";
-import {
-  advanceRecurringDate,
-  postRecurringOccurrence,
-  recurringAnchorDay,
-} from "@/lib/recurring/materialize";
+import { firstOccurrenceAfter, postRecurringOccurrence } from "@/lib/recurring/materialize";
 
 const recurringSchema = z.object({
   amount: z.coerce.number().positive("Informe um valor maior que zero."),
@@ -113,7 +108,7 @@ export async function toggleRecurringActive(formData: FormData) {
   revalidatePath("/recorrencias");
 }
 
-/** Marca a próxima ocorrência como paga hoje e avança a recorrência para a data seguinte. */
+/** Marca uma ocorrência como paga na data de vencimento e recalcula a próxima data. */
 export async function markRecurringPaid(formData: FormData) {
   const id = String(formData.get("id") ?? "");
   if (!id) return;
@@ -123,18 +118,20 @@ export async function markRecurringPaid(formData: FormData) {
   const recurring = data as RecurringTransaction | null;
   if (!recurring) return;
 
-  if (!(await postRecurringOccurrence(supabase, recurring, todayInBrazil()))) return;
+  // Lança na data de vencimento da ocorrência (a enviada pelo card, ou a próxima data),
+  // não na data de hoje — assim a transação cai no mês certo e nenhum mês é pulado.
+  const requested = String(formData.get("date") ?? "");
+  const target = requested || recurring.next_date;
+  if (!(await postRecurringOccurrence(supabase, recurring, target))) return;
 
-  await supabase
-    .from("recurring_transactions")
-    .update({
-      next_date: advanceRecurringDate(
-        recurring.next_date,
-        recurring.frequency,
-        recurringAnchorDay(recurring)
-      ),
-    })
-    .eq("id", id);
+  // Só avança a próxima data ao pagar a ocorrência atual (ou uma futura adiantada).
+  // Pagar um mês furado, anterior à próxima data, não mexe na próxima.
+  if (target >= recurring.next_date) {
+    const next = firstOccurrenceAfter(recurring, target);
+    if (next !== recurring.next_date) {
+      await supabase.from("recurring_transactions").update({ next_date: next }).eq("id", id);
+    }
+  }
 
   revalidatePath("/dashboard");
   revalidatePath("/recorrencias");

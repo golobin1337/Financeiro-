@@ -72,6 +72,7 @@ export function RecurringReminders({ items }: { items: RecurringReminder[] }) {
               {item.status === "pendente" ? (
                 <form action={markRecurringPaid}>
                   <input type="hidden" name="id" value={item.id} />
+                  <input type="hidden" name="date" value={item.date} />
                   <button
                     type="submit"
                     title="Lança a transação com a data de hoje"
