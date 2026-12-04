@@ -83,7 +83,10 @@ export default async function HistoricoPage({
                 </td>
                 <td className="px-4 py-3">
                   <div className="flex items-center gap-2">
-                    <span className="min-w-0 truncate">{firstLine(t.description) || "—"}</span>
+                    {/* max-w limita a descrição para a coluna de valor nunca ser empurrada para fora. */}
+                    <span className="block max-w-[180px] truncate sm:max-w-[320px] xl:max-w-[520px]">
+                      {firstLine(t.description) || "—"}
+                    </span>
                     {t.recurring_id && (
                       <span
                         title="Lançada por uma recorrência"
