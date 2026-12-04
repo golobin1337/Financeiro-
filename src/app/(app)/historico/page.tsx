@@ -1,9 +1,9 @@
 import Link from "next/link";
-import { Pencil, Repeat, Trash2 } from "lucide-react";
+import { Pencil, Repeat } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
-import { deleteTransaction } from "@/lib/actions/transactions";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { HistoricoFilters } from "@/components/historico/historico-filters";
+import { DeleteTransactionButton } from "@/components/historico/delete-transaction-button";
 import type { Category, TransactionWithCategory } from "@/lib/types/database";
 
 function firstLine(text: string) {
@@ -116,22 +116,18 @@ export default async function HistoricoPage({
                   {t.type === "income" ? "+" : "-"} {formatCurrency(t.amount)}
                 </td>
                 <td className="px-4 py-3">
-                  <div className="flex items-center justify-end gap-1 opacity-0 transition group-hover:opacity-100">
+                  <div className="flex items-center justify-end gap-1">
                     <Link
                       href={`/transacao/${t.id}/editar`}
-                      className="rounded-md p-1.5 text-muted hover:text-foreground"
+                      title="Editar transação"
+                      className="rounded-md p-1.5 text-muted transition hover:bg-surface-hover hover:text-foreground"
                     >
                       <Pencil size={14} />
                     </Link>
-                    <form action={deleteTransaction}>
-                      <input type="hidden" name="id" value={t.id} />
-                      <button
-                        type="submit"
-                        className="rounded-md p-1.5 text-muted hover:text-danger"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </form>
+                    <DeleteTransactionButton
+                      id={t.id}
+                      label={firstLine(t.description) || t.category?.name || "transação"}
+                    />
                   </div>
                 </td>
               </tr>
