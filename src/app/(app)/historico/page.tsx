@@ -1,10 +1,14 @@
 import Link from "next/link";
-import { Pencil, Trash2 } from "lucide-react";
+import { Pencil, Repeat, Trash2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { deleteTransaction } from "@/lib/actions/transactions";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { HistoricoFilters } from "@/components/historico/historico-filters";
 import type { Category, TransactionWithCategory } from "@/lib/types/database";
+
+function firstLine(text: string) {
+  return text.split("\n")[0].trim();
+}
 
 export default async function HistoricoPage({
   searchParams,
@@ -77,7 +81,20 @@ export default async function HistoricoPage({
                 <td className="px-4 py-3 whitespace-nowrap text-muted">
                   {formatDate(t.date)}
                 </td>
-                <td className="px-4 py-3">{t.description || "—"}</td>
+                <td className="px-4 py-3">
+                  <div className="flex items-center gap-2">
+                    <span className="min-w-0 truncate">{firstLine(t.description) || "—"}</span>
+                    {t.recurring_id && (
+                      <span
+                        title="Lançada por uma recorrência"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary"
+                      >
+                        <Repeat size={11} />
+                        Recorrência
+                      </span>
+                    )}
+                  </div>
+                </td>
                 <td className="px-4 py-3">
                   {t.category ? (
                     <span className="inline-flex items-center gap-1.5 rounded-full border border-border px-2.5 py-0.5 text-xs">

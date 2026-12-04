@@ -2,6 +2,8 @@ import Link from "next/link";
 import { Check, Pencil, Plus, Trash2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { deleteRecurring, markRecurringPaid, toggleRecurringActive } from "@/lib/actions/recurring";
+import { occurrenceInMonth } from "@/lib/recurring/materialize";
+import { todayInBrazil } from "@/lib/dates";
 import { formatCurrency, formatDate } from "@/lib/format";
 import type { RecurringTransactionWithCategory } from "@/lib/types/database";
 
@@ -11,14 +13,37 @@ const FREQUENCY_LABEL: Record<string, string> = {
   yearly: "Anual",
 };
 
+function currentMonthBounds() {
+  const [year, month] = todayInBrazil().split("-").map(Number);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const start = `${year}-${pad(month)}-01`;
+  const end = month === 12 ? `${year + 1}-01-01` : `${year}-${pad(month + 1)}-01`;
+  return { start, end };
+}
+
 export default async function RecorrenciasPage() {
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("recurring_transactions")
-    .select("*, category:categories(*)")
-    .order("next_date", { ascending: true });
+  const { start: monthStart, end: monthEnd } = currentMonthBounds();
+
+  const [{ data, error }, { data: paidData }] = await Promise.all([
+    supabase
+      .from("recurring_transactions")
+      .select("*, category:categories(*)")
+      .order("next_date", { ascending: true }),
+    // Transações deste mês geradas por recorrências, para saber o que já foi pago.
+    supabase
+      .from("transactions")
+      .select("recurring_id, date")
+      .not("recurring_id", "is", null)
+      .gte("date", monthStart)
+      .lt("date", monthEnd),
+  ]);
 
   const recurring = (data ?? []) as RecurringTransactionWithCategory[];
+  const paidThisMonth = new Map<string, string>();
+  for (const t of (paidData ?? []) as { recurring_id: string; date: string }[]) {
+    if (!paidThisMonth.has(t.recurring_id)) paidThisMonth.set(t.recurring_id, t.date);
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -43,7 +68,11 @@ export default async function RecorrenciasPage() {
       )}
 
       <div className="flex flex-col gap-3">
-        {recurring.map((r) => (
+        {recurring.map((r) => {
+          const paidDate = paidThisMonth.get(r.id);
+          const dueThisMonth = occurrenceInMonth(r, monthStart, monthEnd);
+          const isIncome = r.type === "income";
+          return (
           <div
             key={r.id}
             className={`flex items-center gap-4 rounded-2xl border border-border bg-surface shadow-[0_1px_2px_rgba(0,0,0,0.04),0_8px_24px_-8px_rgba(0,0,0,0.35)] p-4 ${
@@ -59,28 +88,38 @@ export default async function RecorrenciasPage() {
             <div className="flex-1">
               <p className="font-medium">{r.description || r.category?.name || "Recorrência"}</p>
               <p className="text-sm text-muted">
-                {FREQUENCY_LABEL[r.frequency]} · próxima em {formatDate(r.next_date)}
+                {FREQUENCY_LABEL[r.frequency]} ·{" "}
+                {paidDate
+                  ? `${isIncome ? "recebido" : "pago"} em ${formatDate(paidDate)}`
+                  : `próxima em ${formatDate(r.next_date)}`}
               </p>
             </div>
             <span
-              className={`font-medium ${r.type === "income" ? "text-success" : "text-danger"}`}
+              className={`font-medium ${isIncome ? "text-success" : "text-danger"}`}
             >
-              {r.type === "income" ? "+" : "-"} {formatCurrency(r.amount)}
+              {isIncome ? "+" : "-"} {formatCurrency(r.amount)}
             </span>
 
-            {r.active && (
-              <form action={markRecurringPaid}>
-                <input type="hidden" name="id" value={r.id} />
-                <button
-                  type="submit"
-                  title={`Lança a ocorrência de ${formatDate(r.next_date)} com a data de hoje`}
-                  className="flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-xs font-medium transition hover:border-success/50 hover:bg-success/10 hover:text-success"
-                >
+            {r.active &&
+              (paidDate ? (
+                <span className="flex items-center gap-1 rounded-lg bg-success/10 px-3 py-1.5 text-xs font-medium text-success">
                   <Check size={12} />
-                  {r.type === "income" ? "Marcar recebido" : "Marcar pago"}
-                </button>
-              </form>
-            )}
+                  {isIncome ? "Recebido" : "Pago"}
+                </span>
+              ) : dueThisMonth ? (
+                <form action={markRecurringPaid}>
+                  <input type="hidden" name="id" value={r.id} />
+                  <input type="hidden" name="date" value={dueThisMonth} />
+                  <button
+                    type="submit"
+                    title={`Lança a ocorrência de ${formatDate(dueThisMonth)}`}
+                    className="flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-xs font-medium transition hover:border-success/50 hover:bg-success/10 hover:text-success"
+                  >
+                    <Check size={12} />
+                    {isIncome ? "Marcar recebido" : "Marcar pago"}
+                  </button>
+                </form>
+              ) : null)}
 
             <form action={toggleRecurringActive}>
               <input type="hidden" name="id" value={r.id} />
@@ -106,7 +145,8 @@ export default async function RecorrenciasPage() {
               </button>
             </form>
           </div>
-        ))}
+          );
+        })}
 
         {recurring.length === 0 && !error && (
           <p className="rounded-lg border border-border bg-surface px-4 py-10 text-center text-sm text-muted">
